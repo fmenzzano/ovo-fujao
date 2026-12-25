@@ -1,23 +1,37 @@
 // Bichos, chefes e personagem feitos de blocos. Cada peça vira uma malha só, com cor por vértice.
 const MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
-const FORMAS = { b: new THREE.BoxGeometry(1, 1, 1), c: new THREE.ConeGeometry(1, 1, 7), l: new THREE.CylinderGeometry(1, 1, 1, 9), s: new THREE.IcosahedronGeometry(1, 1) };
+const FORMAS = { b: new THREE.BoxGeometry(1, 1, 1), c: new THREE.ConeGeometry(1, 1, 10), l: new THREE.CylinderGeometry(1, 1, 1, 14), s: new THREE.IcosahedronGeometry(1, 2), p: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2) };
 for (const k in FORMAS) if (FORMAS[k].index) FORMAS[k] = FORMAS[k].toNonIndexed();
 const peca = f => (w, h, d, x, y, z, cor, rx = 0, ry = 0, rz = 0) => ({ f, w, h, d, x, y, z, cor, rx, ry, rz });
-const B = peca('b'), C = peca('c'), L = peca('l'), S = peca('s');
-function geo(ps) {
-  let n = 0; for (const p of ps) n += FORMAS[p.f].attributes.position.count;
+const B = peca('b'), C = peca('c'), L = peca('l'), S = peca('s'), PL = peca('p');
+// caixa com cantos chanfrados e normais suaves, para o visual de brinquedo
+const caixas = {};
+function caixa(w, h, d) {
+  const k = w.toFixed(3) + h.toFixed(3) + d.toFixed(3); if (caixas[k]) return caixas[k];
+  const r = Math.min(.16, .24 * Math.min(w, h, d)), a = [w / 2 - r, h / 2 - r, d / 2 - r], pos = [], nor = [], vert = (s, e) => ({ p: s.map((v, i) => v * a[i] + (i === e ? v * r : 0)), n: s.map((v, i) => i === e ? v : 0) });
+  const tri = (x, y, z) => { const u = y.p.map((v, i) => v - x.p[i]), t = z.p.map((v, i) => v - x.p[i]), c = [u[1] * t[2] - u[2] * t[1], u[2] * t[0] - u[0] * t[2], u[0] * t[1] - u[1] * t[0]], q = c.reduce((s, v, i) => s + v * (x.n[i] + y.n[i] + z.n[i]), 0); for (const v of q < 0 ? [x, z, y] : [x, y, z]) { pos.push(...v.p); nor.push(...v.n); } };
+  const quad = (p, q, s, t) => { tri(p, q, s); tri(p, s, t); }, S2 = [-1, 1], em = (e, se, f, sf, g, sg) => { const s = []; s[e] = se; s[f] = sf; s[g] = sg; return s; };
+  for (let e = 0; e < 3; e++) { const f = (e + 1) % 3, g = (e + 2) % 3;
+    for (const s of S2) quad(vert(em(e, s, f, -1, g, -1), e), vert(em(e, s, f, 1, g, -1), e), vert(em(e, s, f, 1, g, 1), e), vert(em(e, s, f, -1, g, 1), e));
+    for (const s of S2) for (const t of S2) quad(vert(em(e, s, f, t, g, -1), e), vert(em(e, s, f, t, g, 1), e), vert(em(e, s, f, t, g, 1), f), vert(em(e, s, f, t, g, -1), f)); }
+  for (const x of S2) for (const y of S2) for (const z of S2) tri(vert([x, y, z], 0), vert([x, y, z], 1), vert([x, y, z], 2));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); return caixas[k] = g;
+}
+function geo(ps, fino = .06) {
+  const redonda = p => p.f === 'b' && Math.min(p.w, p.h, p.d) >= fino, forma = p => redonda(p) ? caixa(p.w, p.h, p.d) : FORMAS[p.f];
+  let n = 0; for (const p of ps) n += forma(p).attributes.position.count;
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), cor = new Float32Array(n * 3);
   const m = new THREE.Matrix4(), nm = new THREE.Matrix3(), v = new THREE.Vector3(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color(), um = new THREE.Vector3(), p0 = new THREE.Vector3(); let o = 0;
   for (const p of ps) {
-    m.compose(p0.set(p.x, p.y, p.z), q.setFromEuler(e.set(p.rx, p.ry, p.rz)), um.set(p.w, p.h, p.d)); nm.getNormalMatrix(m); c.set(p.cor).convertSRGBToLinear();
-    const g = FORMAS[p.f].attributes;
+    m.compose(p0.set(p.x, p.y, p.z), q.setFromEuler(e.set(p.rx, p.ry, p.rz)), redonda(p) ? um.set(1, 1, 1) : um.set(p.w, p.h, p.d)); nm.getNormalMatrix(m); c.set(p.cor).convertSRGBToLinear();
+    const g = forma(p).attributes;
     for (let i = 0; i < g.position.count; i++, o += 3) {
       v.fromBufferAttribute(g.position, i).applyMatrix4(m).toArray(pos, o); v.fromBufferAttribute(g.normal, i).applyMatrix3(nm).normalize().toArray(nor, o); cor[o] = c.r; cor[o + 1] = c.g; cor[o + 2] = c.b;
     }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(cor, 3)); return g;
 }
-function malha(ps, x = 0, y = 0, z = 0) { const m = new THREE.Mesh(geo(ps), MAT); m.position.set(x, y, z); m.castShadow = true; return m; }
+function malha(ps, x = 0, y = 0, z = 0, fino) { const m = new THREE.Mesh(geo(ps, fino), MAT); m.position.set(x, y, z); m.castShadow = true; return m; }
 const PRETO = '#1c1826', OLHO = '#ffffff';
 const olhos = (x, y, z, t = .1) => [-1, 1].flatMap(s => [B(t, t * 1.5, .05, s * x, y, z, PRETO), B(t * .4, t * .5, .06, s * x + t * .2, y + t * .35, z + .01, OLHO)]);
 const ambos = f => [-1, 1].flatMap(f);
@@ -104,7 +118,7 @@ function criarJogador() {
   const pele = '#f0b98a', g = montar([B(.62, .66, .36, 0, .92, 0, '#ff7a1f'), B(.3, .3, .03, 0, .96, .19, '#fff6df'), B(.56, .52, .5, 0, 1.52, 0, pele), ...olhos(.13, 1.54, .26, .09), B(.2, .04, .03, 0, 1.4, .26, '#8a3a2a'), B(.62, .18, .56, 0, 1.8, -.02, '#2a4fa8'), B(.62, .3, .16, 0, 1.6, -.24, '#4a2a1a'), B(.5, .06, .26, 0, 1.75, .36, '#2a4fa8')], ambos(s => [perna([B(.25, .5, .3, s * .16, -.27, 0, '#2a3358'), B(.27, .12, .38, s * .16, -.54, .04, '#fff')], .6)]));
   g.userData.bracos = ambos(s => { const m = malha([B(.2, .56, .24, 0, -.24, 0, pele), B(.22, .24, .26, 0, -.06, 0, '#ff7a1f')], s * .42, 1.2, 0); g.userData.corpo.add(m); return [m]; }); return g;
 }
-const geoOvo = (() => { const g = new THREE.SphereGeometry(.5, 18, 14), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y > 0) { const k = 1 - y * .35; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); p.setY(i, y * 1.45); } } g.computeVertexNormals(); return g; })();
+const geoOvo = (() => { const g = new THREE.SphereGeometry(.5, 28, 22), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y > 0) { const k = 1 - y * .35; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); p.setY(i, y * 1.45); } } g.computeVertexNormals(); return g; })();
 const matsOvo = {};
 function criarOvo(area, ouro) {
   const k = area + (ouro ? 'o' : ''); if (!matsOvo[k]) {

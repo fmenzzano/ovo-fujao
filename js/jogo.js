@@ -1,11 +1,12 @@
 const $ = id => document.getElementById(id), calmo = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // ---------- Progresso salvo ----------
-const CHAVE = 'ovofujao.v1', prog = { din: 0, vel: 0, trilha: 0, trilhas: 1, at: { dinheiro: 0, sorte: 0, esteira: 0, ninhos: 0 }, bichos: [], vistos: [], ovo: null, hora: 0 };
+const CHAVE = 'ovofujao.v1', prog = { din: 0, vel: 0, trilha: 0, trilhas: 1, at: { dinheiro: 0, sorte: 0, esteira: 0, ninhos: 0 }, bichos: [], vistos: [], mudo: false, ovo: null, hora: 0 };
 try {
   const s = JSON.parse(localStorage.getItem(CHAVE)) || {}, num = (v, max = 1e300) => Number.isFinite(v) && v >= 0 ? Math.min(v, max) : 0, cod = c => Number.isInteger(c) && c >= 0 && c % 100 < 40 && c < 140;
   prog.din = num(s.din); prog.vel = num(s.vel); prog.trilhas = Math.max(1, Math.floor(num(s.trilhas, 10))); prog.trilha = Math.floor(num(s.trilha, prog.trilhas - 1)); prog.hora = num(s.hora);
   for (const k in prog.at) prog.at[k] = Math.floor(num(s.at && s.at[k], ATRIBUTOS[k].max));
   if (Array.isArray(s.bichos)) prog.bichos = s.bichos.filter(cod); if (Array.isArray(s.vistos)) prog.vistos = s.vistos.filter(cod);
+  prog.mudo = s.mudo === true;
   if (s.ovo && AREAS[s.ovo.a]) prog.ovo = { a: s.ovo.a, ouro: !!s.ovo.ouro };
 } catch {}
 const salvar = () => { prog.hora = Date.now(); try { localStorage.setItem(CHAVE, JSON.stringify(prog)); } catch {} };
@@ -16,24 +17,31 @@ const abertas = () => AREAS.filter(a => prog.vel >= a.vel).length, ganhoEsteira 
 
 // ---------- 3D ----------
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
-renderer.outputEncoding = THREE.sRGBEncoding; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-const cam = new THREE.PerspectiveCamera(56, 1, .5, 190); let escala = Math.min(devicePixelRatio || 1, 2);
-function medir() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(escala); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w < h ? 68 : 50; cam.updateProjectionMatrix(); camOvo.aspect = w / h; camOvo.position.z = w < h ? 7 : 5.4; camOvo.updateProjectionMatrix(); }
+renderer.outputEncoding = THREE.sRGBEncoding; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const cam = new THREE.PerspectiveCamera(56, 1, .5, 190); let fovBase = 68, escala = Math.min(devicePixelRatio || 1, 2);
+function medir() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(escala); renderer.setSize(w, h, false); cam.aspect = w / h; fovBase = w < h ? 68 : 50; cam.fov = fovBase; cam.updateProjectionMatrix(); camOvo.aspect = w / h; camOvo.position.z = w < h ? 7 : 5.4; camOvo.updateProjectionMatrix(); }
 const camOvo = new THREE.PerspectiveCamera(45, 1, .1, 50); camOvo.position.set(0, 1.5, 7);
 const eu = criarJogador(); cena.add(eu); eu.position.set(0, 0, 9); eu.rotation.y = Math.PI;
-const basico = (cor, op = 1) => new THREE.MeshBasicMaterial({ color: cor, transparent: op < 1, opacity: op, depthWrite: op === 1 });
+const basico = (cor, op = 1) => new THREE.MeshBasicMaterial({ color: new THREE.Color(cor).convertSRGBToLinear(), transparent: op < 1, opacity: op, depthWrite: op === 1 });
 const seta = new THREE.Mesh(geo([C(.55, 1, .3, 0, 0, .5, '#ffb800', Math.PI / 2), B(.4, .2, .8, 0, 0, -.35, '#ffb800')]), MAT); cena.add(seta);
 
+const matSusto = (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 96; const x = c.getContext('2d'); x.font = '900 92px Fredoka, sans-serif'; x.textAlign = 'center'; x.lineWidth = 12; x.lineJoin = 'round'; x.strokeStyle = '#2b2350'; x.fillStyle = '#ff2a4a'; x.strokeText('!', 32, 80); x.fillText('!', 32, 80); return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, fog: false }); })();
+// poeira, faíscas e estilhaços
+const N_PO = 90, po = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.5, 0), new THREE.MeshBasicMaterial(), N_PO), graos = Array.from({ length: N_PO }, () => ({ x: 0, y: -9, z: 0, vx: 0, vy: 0, vz: 0, t: 1, s: 0 })), corPo = new THREE.Color(); let iPo = 0; po.frustumCulled = false; for (let i = 0; i < N_PO; i++) po.setColorAt(i, corPo.set('#fff')); cena.add(po);
+function estouro(x, y, z, cor, n, f = 5) { corPo.set(cor).convertSRGBToLinear(); for (let k = 0; k < n; k++) { const i = iPo++ % N_PO, a = Math.random() * 6.283; Object.assign(graos[i], { x, y, z, vx: Math.cos(a) * f * Math.random(), vy: (.3 + Math.random()) * f * .8, vz: Math.sin(a) * f * Math.random(), t: 0, s: .25 + Math.random() * .4 }); po.setColorAt(i, corPo); } po.instanceColor.needsUpdate = true; }
+function moverPo(dt) { graos.forEach((g, i) => { g.t += dt * 1.7; g.vy -= 14 * dt; g.x += g.vx * dt; g.y = Math.max(.1, g.y + g.vy * dt); g.z += g.vz * dt; const s = Math.max(0, 1 - g.t) * g.s; M4.makeScale(s, s, s); M4.setPosition(g.x, g.y, g.z); po.setMatrixAt(i, M4); }); po.instanceMatrix.needsUpdate = true; }
 const chefes = AREAS.map((a, i) => {
-  const m = CHEFES[i](); m.scale.setScalar(2 + i * .06); const anel = new THREE.Mesh(new THREE.RingGeometry(6.6, 7, 40), basico('#ff2a4a', .6)); anel.rotation.x = -Math.PI / 2; anel.position.y = .14; cena.add(m, anel);
-  const z = fimDe(i) + 23; m.position.set(0, 0, z); anel.position.z = z; return { i, m, anel, z0: z, modo: 'ronda', t: i * 2, cd: 2, prep: 0, bote: 0, pulo: null };
+  const m = CHEFES[i](); m.scale.setScalar(2 + i * .06); const anel = new THREE.Mesh(new THREE.RingGeometry(7.7, 8.1, 48), basico('#ff2a4a', .6)); anel.rotation.x = -Math.PI / 2; anel.position.y = .14; cena.add(m, anel);
+  const mat = MAT.clone(); m.traverse(o => { if (o.isMesh) o.material = mat; }); const susto = new THREE.Sprite(matSusto); susto.scale.set(1.6, 2.4, 1); susto.visible = false; cena.add(susto);
+  const z = fimDe(i) + 23; m.position.set(0, 0, z); anel.position.z = z; return { i, m, anel, mat, exc: susto, raiva: 0, z0: z, modo: 'ronda', t: i * 2, cd: 2, prep: 0, bote: 0, pulo: null };
 });
 function porOvo(i, n) { if (n.ovo) cena.remove(n.ovo); n.ouro = Math.random() < Math.min(.3, .04 * ef('sorte')); n.ovo = criarOvo(i, n.ouro); n.ovo.scale.setScalar(1.9); n.ovo.position.set(n.x, 1.35, n.z); n.ovo.visible = Math.abs(n.z - eu.position.z) < 130; cena.add(n.ovo); }
 ninhos.forEach((l, i) => l.forEach(n => porOvo(i, n)));
 
-let bichosBase = [];
+let bichosBase = [], amigo = null;
 function arrumarBase() {
   bichosBase.forEach(b => { cena.remove(b); b.traverse(o => o.geometry && o.geometry.dispose()); }); const q = ef('ninhos'); ninhosBase.forEach((n, i) => { n.visible = i < q; });
+  if (amigo) { cena.remove(amigo); amigo.traverse(o => o.geometry && o.geometry.dispose()); amigo = null; } if (ativos[0]) { amigo = criarBicho(ativos[0]); amigo.scale.setScalar(.8); amigo.position.copy(eu.position); cena.add(amigo); }
   bichosBase = ativos.map((b, i) => { const m = criarBicho(b), p = POUSOS[i]; m.scale.setScalar(1.35); m.position.set(p.x, .45, p.z); m.rotation.y = 2.4; cena.add(m); return m; });
 }
 // rastro da trilha
@@ -47,9 +55,9 @@ function limparPerigos() { perigos.splice(0).forEach(p => { cena.remove(p.m); p.
 const vaiEstar = s => ({ x: Math.max(-19, Math.min(19, eu.position.x + vx * s)), z: eu.position.z + vz * s });
 function golpear(c) {
   const a = AREAS[c.i], g = a.golpes[Math.floor(Math.random() * a.golpes.length)], p = c.m.position; Som.golpe();
-  if (g === 'bote') c.bote = .65;
-  if (g === 'bola') { const v = 24 + c.i, d = Math.hypot(eu.position.x - p.x, eu.position.z - p.z), q = vaiEstar(d / v * .8), k = Math.hypot(q.x - p.x, q.z - p.z) || 1, m = new THREE.Mesh(geoBola, basico(a.tiro)); m.position.set(p.x, 1.5, p.z); cena.add(m); perigos.push({ m, vx: (q.x - p.x) / k * v, vz: (q.z - p.z) / k * v, r: 1.3, dura: 2.2 }); }
-  if (g === 'poca') for (let k = 0; k < 3; k++) { const q = vaiEstar(.7 + k * .35); zona(q.x + (k - 1) * 4, q.z, 2.6, .7, 2.6, a.tiro); }
+  if (g === 'bote') { c.bote = .7; estouro(p.x, .4, p.z, '#ffffff', 8, 5); }
+  if (g === 'bola') { const v = 27 + c.i * 1.4, d = Math.hypot(eu.position.x - p.x, eu.position.z - p.z), q = vaiEstar(d / v * .8), ang = Math.atan2(q.x - p.x, q.z - p.z); for (const o of c.i >= 6 ? [-.24, 0, .24] : [0]) { const m = new THREE.Mesh(geoBola, basico(a.tiro)); m.position.set(p.x, 1.5, p.z); cena.add(m); perigos.push({ m, vx: Math.sin(ang + o) * v, vz: Math.cos(ang + o) * v, r: 1.3, dura: 2.2, cor: a.tiro }); } }
+  if (g === 'poca') for (let k = 0; k < 3; k++) { const q = vaiEstar(.7 + k * .35); zona(q.x + (k - 1) * 4, q.z, 2.4, .8, 1.8, a.tiro); }
   if (g === 'pulo') { const q = vaiEstar(.55); c.pulo = { x0: p.x, z0: p.z, x: q.x, z: q.z, t: 0 }; zona(q.x, q.z, 3.6, .8, .15, a.tiro); }
   if (g === 'some') { const q = vaiEstar(.4), lado = Math.random() < .5 ? -1 : 1; c.some = { x: Math.max(-18, Math.min(18, q.x + lado * 5)), z: Math.max(fimDe(c.i) + 3, q.z - 7), t: .6 }; zona(c.some.x, c.some.z, 2, .6, .1, a.tiro); }
 }
@@ -59,38 +67,39 @@ function moverPerigos(dt) {
     const p = perigos[i], m = p.m; let bate = false;
     if (p.zona && p.espera > 0) { p.espera -= dt; m.material.opacity = .25 + Math.abs(Math.sin(p.espera * 14)) * .25; if (p.espera <= 0) m.material.opacity = .85; }
     else { p.dura -= dt; if (!p.zona) { m.position.x += p.vx * dt; m.position.z += p.vz * dt; } bate = Math.hypot(m.position.x - eu.position.x, m.position.z - eu.position.z) < p.r + .4; }
-    if (bate && lento < -.6) { lento = .9; if (!p.zona) p.dura = 0; Som.pego(); avisar('Você ficou lento!', 900); }
+    if (bate && lento < -.35) { lento = 1; estouro(eu.position.x, 1.2, eu.position.z, p.cor || '#b05aff', 10, 5); if (!p.zona) p.dura = 0; Som.pego(); avisar('Você ficou lento!', 900); }
     if (p.dura <= 0) { cena.remove(m); m.material.dispose(); perigos.splice(i, 1); }
   }
 }
-const velChefe = i => passada(AREAS[i].vel) * (i ? .86 : .72);
+const velChefe = i => passada(AREAS[i].vel) * [.9, .98, .96, .97, .98, .98, 1, .98, 1.04, 1.04][i];
 function moverChefe(c, dt, t) {
   const p = c.m.position, z0 = portaoDe(c.i), dentro = eu.position.z < z0 && eu.position.z > fimDe(c.i), dx = eu.position.x - p.x, dz = eu.position.z - p.z, d = Math.hypot(dx, dz); let alvo, v = velChefe(c.i), anda = true;
   if (c.modo === 'caca') {
     if (!dentro) { c.modo = 'volta'; c.pulo = c.some = null; if (carga && carga.a === c.i && !carga.salvo) { carga.salvo = true; limparPerigos(); Som.salvo(); avisar('Você escapou! Leve o ovo para a base.', 2200); } }
     else {
-      alvo = eu.position; c.cd -= dt; if (c.susto > 0) { c.susto -= dt; v = 0; }
+      alvo = eu.position; c.cd -= dt; c.raiva += dt; v *= 1 + Math.min(.08, c.raiva * .015); if (c.susto > 0) { c.susto -= dt; v = 0; }
       if (c.cd <= 0 && !c.prep) { c.cd = AREAS[c.i].cd * (.85 + Math.random() * .3); c.prep = .4; }
       if (c.prep > 0) { c.prep -= dt; v *= .55; c.m.scale.y = (2 + c.i * .06) * (1 + Math.sin(c.prep * 30) * .12); if (c.prep <= 0) { c.prep = 0; c.m.scale.setScalar(2 + c.i * .06); golpear(c); } }
-      if (c.bote > 0) { c.bote -= dt; v *= 1.7; }
+      if (c.bote > 0) { c.bote -= dt; v *= 1.55; }
       if (d < 2.3 && invul <= 0 && !c.pulo) return pego(c);
     }
   }
-  if (c.modo === 'ronda') { c.t += dt; alvo = { x: Math.sin(c.t * .55) * 12, z: c.z0 }; v = 9; if (dentro && d < 7 && invul <= 0) acordar(c); }
+  if (c.modo === 'ronda') { c.t += dt; alvo = { x: Math.sin(c.t * .75) * 12, z: c.z0 }; v = 13; if (dentro && d < 8.1 && invul <= 0) acordar(c); }
   if (c.modo === 'volta') { alvo = { x: 0, z: c.z0 }; v *= .8; if (Math.hypot(p.x, p.z - c.z0) < 1.5) { c.modo = 'ronda'; c.t = 0; } }
-  if (c.pulo) { const q = c.pulo; q.t += dt / .8; const k = Math.min(1, q.t); p.set(q.x0 + (q.x - q.x0) * k, Math.sin(k * Math.PI) * 7, q.z0 + (q.z - q.z0) * k); if (k === 1) { p.y = 0; c.pulo = null; tremor = .4; } }
+  if (c.pulo) { const q = c.pulo; q.t += dt / .8; const k = Math.min(1, q.t); p.set(q.x0 + (q.x - q.x0) * k, Math.sin(k * Math.PI) * 7, q.z0 + (q.z - q.z0) * k); if (k === 1) { p.y = 0; c.pulo = null; c.susto = .55; tremor = .5; Som.bum(); estouro(p.x, .3, p.z, AREAS[c.i].chao, 16, 9); } }
   else if (c.some) { c.some.t -= dt; c.m.scale.setScalar((2 + c.i * .06) * Math.max(.05, Math.min(1, c.some.t / .4))); if (c.some.t <= 0) { p.x = c.some.x; p.z = c.some.z; c.some = null; c.m.scale.setScalar(2 + c.i * .06); } }
   else { const ax = alvo.x - p.x, az = alvo.z - p.z, k = Math.hypot(ax, az), s = Math.min(k, v * dt); anda = k > .3; if (k > .01) { p.x += ax / k * s; p.z += az / k * s; if (anda) girar(c.m, Math.atan2(ax, az), dt * 9); } p.z = Math.min(z0 - 1.5, p.z); }
+  const br = c.modo === 'caca' ? c.prep > 0 ? .6 : c.bote > 0 ? .4 : Math.min(.18, c.raiva * .03) : 0; c.mat.emissive.setRGB(br, br * .08, br * .04); c.exc.visible = c.modo === 'caca' && (c.raiva < .5 || c.prep > 0); c.exc.position.set(p.x, p.y + 7.4, p.z); if (c.bote > 0 && Math.random() < .5) estouro(p.x, .3, p.z, '#ffffff', 1, 3);
   animarBicho(c.m, t, anda); c.anel.visible = c.modo === 'ronda'; c.anel.position.x = p.x; c.anel.position.z = p.z;
 }
 function girar(m, a, k) { let d = (a - m.rotation.y) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; m.rotation.y += d * Math.min(1, k); }
-function acordar(c) { if (c.modo === 'caca') return; c.modo = 'caca'; c.susto = .6; c.cd = 1.6; c.prep = c.bote = 0; Som.rugido(); tremor = .3; }
+function acordar(c) { if (c.modo === 'caca') return; c.modo = 'caca'; c.susto = .4; c.raiva = 0; c.cd = 1; c.prep = c.bote = 0; Som.rugido(); tremor = .3; }
 function pego(c) {
-  Som.pego(); tremor = .8; if (navigator.vibrate) navigator.vibrate(120); const tinha = carga; largar(); limparPerigos(); c.modo = 'volta'; lento = 0; invul = 1.5; eu.position.set(0, 0, portaoDe(c.i) + 4); eu.rotation.y = Math.PI;
+  Som.pego(); Som.bum(); estouro(eu.position.x, 1.4, eu.position.z, carga ? '#fffaf0' : '#ffb800', 24, 9); tremor = 1; if (navigator.vibrate) navigator.vibrate(120); const tinha = carga; largar(); limparPerigos(); c.modo = 'volta'; lento = 0; invul = 1.5; eu.position.set(0, 0, portaoDe(c.i) + 4); eu.rotation.y = Math.PI;
   avisar(`${AREAS[c.i].chefe} pegou você!${tinha ? ' O ovo voltou para o ninho.' : ''}`, 2400);
 }
 let carga = null;
-function pegar(i, n) { carga = { a: i, ouro: n.ouro, salvo: false }; cena.remove(n.ovo); n.ovo = null; n.volta = 5; carga.m = criarOvo(i, n.ouro); carga.m.scale.setScalar(1.3); carga.m.position.set(0, 2.5, 0); eu.add(carga.m); Som.pegar(); acordar(chefes[i]); avisar(n.ouro ? 'Ovo de ouro! Fuja até o portão!' : 'Fuja até o portão!', 1600); }
+function pegar(i, n) { carga = { a: i, ouro: n.ouro, salvo: false }; cena.remove(n.ovo); n.ovo = null; n.volta = 5; carga.m = criarOvo(i, n.ouro); carga.m.scale.setScalar(1.3); carga.m.position.set(0, 2.5, 0); eu.add(carga.m); Som.pegar(); estouro(n.x, 1.6, n.z, n.ouro ? '#ffc21f' : AREAS[i].cor, 14, 6); acordar(chefes[i]); avisar(n.ouro ? 'Ovo de ouro! Fuja até o portão!' : 'Fuja até o portão!', 1600); }
 function largar() { if (carga) { eu.remove(carga.m); carga = null; } }
 
 // ---------- Interface ----------
@@ -100,7 +109,7 @@ function flutuar(s) { if ($('ganhos').childElementCount > 5) return; const e = d
 let alvoSeta = null;
 function objetivo() {
   const n = abertas(), p = AREAS[n], temN = prog.bichos.filter(c => Math.floor(c % 100 / 4) === n - 1).length, ida = i => ({ x: 0, z: fimDe(i) + 13 });
-  if (carga) { alvoSeta = { x: 0, z: carga.salvo ? 4 : portaoDe(carga.a) }; return carga.salvo ? 'Leve o ovo para a base' : `Fuja! Saia d${AREAS[carga.a].g} ${AREAS[carga.a].nome}`; }
+  if (carga) { alvoSeta = { x: 0, z: carga.salvo ? 4 : portaoDe(carga.a) }; return carga.salvo ? 'Leve o ovo para a base' : `Fuja para o portão! Chefe a ${Math.max(0, Math.round(chefes[carga.a].m.position.distanceTo(eu.position) - 2))} m`; }
   const bravo = chefes.find(c => c.modo === "caca"); if (bravo) { alvoSeta = { x: 0, z: portaoDe(bravo.i) }; return `Fuja! ${AREAS[bravo.i].chefe} viu você`; }
   if (temN < 3) { alvoSeta = ida(n - 1); return `Roube ovos n${AREAS[n - 1].g} ${AREAS[n - 1].nome}: ${temN} de 3`; }
   if (!p) { alvoSeta = null; const v = new Set(prog.vistos.map(c => c % 100)).size; return v < 40 ? `Complete a coleção: ${v} de 40 bichos` : 'Coleção completa! Agora busque os de ouro'; }
@@ -111,7 +120,7 @@ const escrever = (id, s) => { const e = $(id); if (e.textContent !== s) e.textCo
 const podeComprar = () => (TRILHAS[prog.trilhas] && prog.din >= TRILHAS[prog.trilhas].preco) || Object.keys(prog.at).some(k => prog.at[k] < ATRIBUTOS[k].max && prog.din >= ATRIBUTOS[k].preco(prog.at[k]));
 function atualizarHud() {
   escrever('din', fmt(prog.din)); escrever('renda', `+${fmt(rendaTotal)}/s`); escrever('vel', fmt(prog.vel)); escrever('meta', objetivo()); $('avisoLoja').classList.toggle('on', podeComprar());
-  const fuga = chefes.some(c => c.modo === 'caca'); document.body.classList.toggle('fuga', fuga && tela === 'jogo'); $('paraBase').hidden = fuga || eu.position.z > -2; $('correr').hidden = !naEsteira;
+  const fuga = chefes.some(c => c.modo === 'caca'); document.body.classList.toggle('fuga', fuga && tela === 'jogo'); Som.tensao(fuga && tela === 'jogo'); $('paraBase').hidden = fuga || eu.position.z > -2; $('correr').hidden = !naEsteira;
   portoes.forEach((b, i) => { b.visible = prog.vel < AREAS[i].vel; });
 }
 // miniaturas
@@ -143,6 +152,7 @@ $('pCorpo').addEventListener('click', e => {
   Som.compra(); recontar(); if (a === 'ninhos' || a === 'vender') arrumarBase(); pintarRastro(); salvar(); redesenhar();
 });
 document.querySelectorAll('[data-abrir]').forEach(b => b.addEventListener('click', () => { Som.ligar(); abrir(b.dataset.abrir); }));
+const pintarSom = () => { Som.mudo(prog.mudo); $('som').lastChild.textContent = prog.mudo ? 'Mudo' : 'Som'; $('som').setAttribute('aria-pressed', prog.mudo); }; $('som').addEventListener('click', () => { prog.mudo = !prog.mudo; Som.ligar(); pintarSom(); salvar(); }); pintarSom();
 $('fechar').addEventListener('click', () => irPara('jogo')); $('painel').addEventListener('click', e => { if (e.target === $('painel')) irPara('jogo'); });
 $('paraBase').addEventListener('click', () => { eu.position.set(0, 0, carga ? 1.5 : 9); eu.rotation.y = 0; });
 
@@ -179,7 +189,7 @@ $('correr').addEventListener('pointerdown', e => { e.preventDefault(); impulso()
 let vx = 0, vz = 0, tremor = 0, tempo = 0, tHud = 0, tGanho = 0, tSalvar = 0, antesAreas = 0, tPasso = 0; const camPos = new THREE.Vector3(0, 13, 24), olhar = new THREE.Vector3(0, 1, 4), v3 = new THREE.Vector3();
 function mover(dt) {
   let x = jx + (teclas.d || teclas.arrowright ? 1 : 0) - (teclas.a || teclas.arrowleft ? 1 : 0), z = jy + (teclas.s || teclas.arrowdown ? 1 : 0) - (teclas.w || teclas.arrowup ? 1 : 0); const f = Math.hypot(x, z); if (f > 1) { x /= f; z /= f; }
-  const p = eu.position, anda = f > .1, v = passada(prog.vel) * (lento > 0 ? .62 : 1); lento -= dt; invul -= dt; vx = anda ? x * v : 0; vz = anda ? z * v : 0;
+  const p = eu.position, anda = f > .1, v = passada(prog.vel) * (lento > 0 ? .56 : 1); lento -= dt; invul -= dt; vx = anda ? x * v : 0; vz = anda ? z * v : 0;
   let nx = p.x + vx * dt, nz = p.z + vz * dt; nx = Math.max(-19.4, Math.min(19.4, nx)); nz = Math.min(BASE_Z - 3, Math.max(-COMP * 10 + 2, nz));
   for (let i = 0; i < 10; i++) { const g = portaoDe(i), fechado = prog.vel < AREAS[i].vel || (carga && !carga.salvo && i > carga.a); // portões e muros
     if (Math.abs(nz - g) < 1.1) { if (Math.abs(nx) > 7) { if (Math.abs(p.z - g) >= 1.1) nz = g + Math.sign(p.z - g) * 1.1; else nx = Math.sign(nx) * 7; } if (fechado && p.z > g && nz < g + 1.1) { nz = g + 1.1; if (i && anda && prog.vel < AREAS[i].vel) avisar(`${AREAS[i].nome} precisa de ${fmt(AREAS[i].vel)} de velocidade`, 1500); } } }
@@ -187,7 +197,7 @@ function mover(dt) {
   p.x = nx; p.z = nz; if (anda) girar(eu, Math.atan2(vx, vz), dt * 14);
   naEsteira = !carga && Math.abs(p.x - ESTEIRA.x) < ESTEIRA.w && Math.abs(p.z - ESTEIRA.z) < ESTEIRA.d; p.y = naEsteira ? .45 : 0; if (naEsteira && !anda) { girar(eu, Math.PI, dt * 9); p.x += (ESTEIRA.x - p.x) * dt * 4; p.z += (ESTEIRA.z - p.z) * dt * 4; }
   const corre = anda || naEsteira; animarBicho(eu, tempo * (1 + extra * .6), corre); eu.userData.bracos.forEach((b, i) => { b.rotation.x = carga ? -2.9 : corre ? Math.sin(tempo * 14) * (i ? .9 : -.9) : 0; });
-  if (anda && (tPasso -= dt) < 0) { tPasso = .24; Som.passo(); }
+  if (anda && (tPasso -= dt) < 0) { tPasso = .24; Som.passo(); if (!naEsteira) estouro(p.x, .2, p.z, '#ffffff', 2, 1.6); }
   if (corre && (cRastro -= dt) < 0) { cRastro = .035; const q = pontos[iRastro++ % N_RASTRO]; q.x = p.x + Math.random() * .5 - .25; q.y = p.y + .4 + Math.random() * .7; q.z = p.z + (naEsteira && !anda ? .8 : 0); q.t = 0; q.vz = naEsteira && !anda ? 7 : 0; }
   const a = areaEm(p.z);
   if (!carga && a >= 0) for (const n of ninhos[a]) if (n.ovo && Math.hypot(n.x - p.x, n.z - p.z) < 2.3) { pegar(a, n); break; }
@@ -202,12 +212,15 @@ function passo(dt) {
     if (naEsteira && (tGanho -= dt) < 0) { tGanho = .7; flutuar('+' + fmt(ganhoEsteira() * (.7 + extra * 1.2))); }
     const n = abertas(); if (n > antesAreas && antesAreas) { Som.abre(); avisar(`${AREAS[n - 1].nome} abriu! Você já é rápido o bastante.`, 3200); salvar(); } antesAreas = n;
   }
-  ninhos.forEach((l, i) => l.forEach(n => { if (!n.ovo && (n.volta -= dt) <= 0) porOvo(i, n); else if (n.ovo) { n.ovo.visible = Math.abs(n.z - eu.position.z) < 130; n.ovo.rotation.y = tempo; n.ovo.position.y = 1.35 + Math.sin(tempo * 2 + n.x) * .1; } })); chefes.forEach(c => { c.m.visible = Math.abs(c.m.position.z - eu.position.z) < 130; if (!c.m.visible) c.anel.visible = false; });
+  ninhos.forEach((l, i) => l.forEach(n => { if (!n.ovo && (n.volta -= dt) <= 0) porOvo(i, n); else if (n.ovo) { n.ovo.visible = Math.abs(n.z - eu.position.z) < 130; n.ovo.rotation.y = tempo; n.ovo.position.y = 1.35 + Math.sin(tempo * 2 + n.x) * .1; } })); chefes.forEach(c => { c.m.visible = Math.abs(c.m.position.z - eu.position.z) < 130; if (!c.m.visible) c.anel.visible = c.exc.visible = false; });
   bichosBase.forEach((b, i) => { b.visible = eu.position.z > -90; animarBicho(b, tempo + i * 1.7, false); b.rotation.y = 2.4 + Math.sin(tempo * .5 + i) * .6; });
   pontos.forEach((q, i) => { q.t += dt * 1.8; if (q.vz) q.z += q.vz * dt; const s = Math.max(0, 1 - q.t); M4.makeScale(s, s, s); M4.setPosition(q.x, q.y, q.z); rastro.setMatrixAt(i, M4); }); rastro.instanceMatrix.needsUpdate = true;
+  moverPo(dt); eu.userData.corpo.rotation.x += ((vx || vz ? .16 : 0) - eu.userData.corpo.rotation.x) * Math.min(1, dt * 10);
+  if (amigo) { const p = eu.position, a = eu.rotation.y, q = amigo.position, ax = p.x - Math.sin(a) * 2 + Math.cos(a) * 1.5 - q.x, az = p.z - Math.cos(a) * 2 - Math.sin(a) * 1.5 - q.z, d = Math.hypot(ax, az); if (d > 25) q.copy(p); else { q.x += ax * Math.min(1, dt * 6); q.z += az * Math.min(1, dt * 6); } animarBicho(amigo, tempo, d > .6); girar(amigo, d > .6 ? Math.atan2(ax, az) : a, dt * 8); }
+  { const f = fovBase + (document.body.classList.contains('fuga') ? 7 : 0); if (Math.abs(f - cam.fov) > .05) { cam.fov += (f - cam.fov) * Math.min(1, dt * 4); cam.updateProjectionMatrix(); } }
   if ((tHud -= dt) < 0) { tHud = .12; atualizarHud(); if (tela === 'painel') document.querySelectorAll('#pCorpo [data-preco]').forEach(b => { b.disabled = prog.din < +b.dataset.preco; }); }
   if ((tSalvar -= dt) < 0) { tSalvar = 5; if (tela !== 'intro') salvar(); }
-  animarCenario(tempo, dt, eu.position.z, naEsteira);
+  animarCenario(tempo, dt, eu.position.z, naEsteira, eu.position.x);
   // seta e câmera
   const p = eu.position, d = alvoSeta && tela === 'jogo' ? Math.hypot(alvoSeta.x - p.x, alvoSeta.z - p.z) : 0; seta.visible = d > 6; if (seta.visible) { const a = Math.atan2(alvoSeta.x - p.x, alvoSeta.z - p.z); seta.position.set(p.x + Math.sin(a) * 2.6, .5 + Math.sin(tempo * 6) * .12, p.z + Math.cos(a) * 2.6); seta.rotation.y = a; }
   const volta = carga ? 1 : 0; if (tela === 'intro') { camPos.set(Math.sin(tempo * .2) * 4, 7, 22); olhar.set(0, 3.5, 0); } else { v3.set(p.x * .85, 14.5 + volta * 4, p.z + 14 - volta * 2); camPos.lerp(v3, Math.min(1, dt * (camPos.distanceTo(v3) > 40 ? 99 : 6))); v3.set(p.x * .85, 1, p.z - 4 + volta * 7); olhar.lerp(v3, Math.min(1, dt * (olhar.distanceTo(v3) > 40 ? 99 : 6))); }
